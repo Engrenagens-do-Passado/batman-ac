@@ -1,6 +1,7 @@
 #include "CityRemasterMenu.h"
 #include "../HelenBatmanOrigins/OriginsCaptions.h"
 #include <HelenHook/Log.h>
+#include <HelenHook/CommandDispatcher.h>
 #include <commctrl.h>
 #include <stdexcept>
 #include <cwchar>
@@ -9,16 +10,17 @@
 
 namespace {
     /** @brief Contiguous IDs reserved for this window's menu, separate from all control notifications. */
-    enum Control : unsigned { Original = 0x6710, Parallel, Name, Color, FirstSize, FirstOpacity = FirstSize + 6,
+    enum Control : unsigned { Original = 0x6710, Parallel, Preview, Name, Color, FirstSize, FirstOpacity = FirstSize + 6,
                               End = FirstOpacity + 5 };
 }
 
-helen::CityRemasterMenu::CityRemasterMenu(OriginsCaptions& captions, int size, int background, bool names, bool colors)
-    : Captions(captions), Size(size), Background(background), Names(names), Colors(colors) {}
+helen::CityRemasterMenu::CityRemasterMenu(OriginsCaptions& captions, CommandDispatcher& settings, int size, int background, bool names, bool colors)
+    : Captions(captions), Settings(settings), Size(size), Background(background), Names(names), Colors(colors) {}
 
 helen::CityRemasterMenu::~CityRemasterMenu() {
     if (Current == this) { Current = nullptr; }
     if (Timer) { KillTimer(nullptr, Timer); }
+    if (Window && IsWindow(Window)) { RemoveWindowSubclass(Window, Dispatch, 1); }
     if (Button && IsWindow(Button)) {
         RemoveWindowSubclass(Button, Dispatch, 1);
         DestroyWindow(Button);
@@ -28,7 +30,7 @@ helen::CityRemasterMenu::~CityRemasterMenu() {
 
 void helen::CityRemasterMenu::Start() {
     if (Current) { throw std::logic_error("Duplicate Remaster session"); }
-    Timer = SetTimer(nullptr, 0, 200, Tick);
+    Timer = SetTimer(nullptr, 0, 25, Tick);
     if (!Timer) { throw std::runtime_error("Cannot start City menu timer"); }
     Current = this;
     Logf(L"[remaster] UI timer thread=%lu", GetCurrentThreadId());
@@ -46,6 +48,17 @@ BOOL CALLBACK helen::CityRemasterMenu::Find(HWND window, LPARAM context) {
 void CALLBACK helen::CityRemasterMenu::Tick(HWND, UINT, UINT_PTR timer, DWORD) {
     if (!Current || timer != Current->Timer) { return; }
     auto& menu = *Current;
+    // City can consume key messages before window dispatch. Use the UI thread's
+    // own keyboard state and keep title placement and mode checks at 5 Hz.
+    const bool focused = menu.Window && GetForegroundWindow() == menu.Window && IsWindowVisible(menu.Button);
+    const bool pressed = focused && GetKeyState(VK_F10) < 0;
+    const bool open = pressed && !menu.MenuKeyDown && !menu.Tracking &&
+        GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_CONTROL) >= 0 && GetKeyState(VK_MENU) >= 0;
+    menu.MenuKeyDown = pressed;
+    if (open) { menu.Open(true); }
+    const ULONGLONG now = GetTickCount64();
+    if (now < menu.NextRefresh) { return; }
+    menu.NextRefresh = now + 200;
     if (!menu.Window) {
         HWND window{};
         EnumThreadWindows(GetCurrentThreadId(), Find, reinterpret_cast<LPARAM>(&window));
@@ -78,15 +91,15 @@ bool helen::CityRemasterMenu::Attach(HWND window) {
         DestroyMenu(Text);
         return false;
     }
+    if (!AppendMenuW(root, MF_STRING, Preview, L"Ver exemplo de legenda   (6 s)") ||
+        !AppendMenuW(root, MF_SEPARATOR, 0, nullptr)) { return false; }
     Modes = CreatePopupMenu();
     if (!Modes) { return false; }
     if (!AppendMenuW(root, MF_POPUP, reinterpret_cast<UINT_PTR>(Modes), L"Desempenho   /   PhysX na CPU")) {
         DestroyMenu(Modes);
         return false;
     }
-    if (!AppendMenuW(root, MF_SEPARATOR, 0, nullptr) ||
-        !AppendMenuW(root, MF_GRAYED, 0, L"Ajustes imediatos para esta partida") ||
-        !AppendMenuW(Modes, MF_STRING, Original, L"Original    |    Usa o processamento do jogo") ||
+    if (!AppendMenuW(Modes, MF_STRING, Original, L"Original    |    Usa o processamento do jogo") ||
         !AppendMenuW(Modes, MF_STRING, Parallel, L"Paralelo    |    Divide o trabalho entre n\u00facleos") ||
         !AppendMenuW(Modes, MF_SEPARATOR, 0, nullptr) ||
         !AppendMenuW(Modes, MF_GRAYED, 0, L"Requer efeitos PhysX ativos na CPU") ||
@@ -108,7 +121,9 @@ bool helen::CityRemasterMenu::Attach(HWND window) {
         WS_POPUP | BS_PUSHBUTTON, 0, 0, 0, 0, window, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!Button || !SetWindowSubclass(Button, Dispatch, 1, reinterpret_cast<DWORD_PTR>(this))) { return false; }
     SendMessageW(Button, WM_SETFONT, reinterpret_cast<WPARAM>(GetStockObject(DEFAULT_GUI_FONT)), FALSE);
+    if (!SetWindowSubclass(window, Dispatch, 1, reinterpret_cast<DWORD_PTR>(this))) { return false; }
     Window = window;
+    Logf(L"[remaster] restored size=%d background=%d names=%d colors=%d", Size, Background, Names, Colors);
     return true;
 }
 
@@ -148,7 +163,7 @@ void helen::CityRemasterMenu::Refresh() {
     item.cbSize = sizeof(item);
     item.fMask = MIIM_STRING;
     item.dwTypeData = const_cast<wchar_t*>(title);
-    SetMenuItemInfoW(Bar, 1, TRUE, &item);
+    SetMenuItemInfoW(Bar, 3, TRUE, &item);
     CheckMenuItem(Text, Name, Names ? MF_CHECKED : MF_UNCHECKED);
     CheckMenuItem(Text, Color, Names && Colors ? MF_CHECKED : MF_UNCHECKED);
     EnableMenuItem(Text, Color, Names ? MF_ENABLED : MF_GRAYED);
@@ -158,6 +173,13 @@ void helen::CityRemasterMenu::Refresh() {
 }
 
 void helen::CityRemasterMenu::Apply(unsigned command) {
+    if (command == Preview) {
+        if (!Captions.Preview()) {
+            MessageBoxW(Window, L"Pr\u00e9via indispon\u00edvel. Tente novamente quando n\u00e3o houver uma fala na tela.",
+                        L"Helen's Remaster", MB_OK | MB_ICONINFORMATION);
+        }
+        return;
+    }
     if (command == Original || command == Parallel) {
         if (!Physics.Select(command == Parallel)) { Log(L"[remaster] PhysX command unavailable or busy"); }
         Status = Physics.Read();
@@ -167,36 +189,60 @@ void helen::CityRemasterMenu::Apply(unsigned command) {
         const bool names = command == Name ? !Names : Names;
         const bool colors = command == Color && names ? !Colors : Colors;
         Captions.ChangeStyle(ArkhamCaptionStyle(size, background, names, colors));
+        const bool saved = command == Name || command == Color
+            ? Settings.TrySetIntPair("city.names", names, "city.colors", colors)
+            : Settings.TrySetIntPair("city.size", size, "city.background", background);
+        if (!saved) {
+            Captions.ChangeStyle(ArkhamCaptionStyle(Size, Background, Names, Colors));
+            throw std::runtime_error("Failed to save City caption settings");
+        }
         Size = size;
         Background = background;
         Names = names;
         Colors = colors;
+        Captions.Preview();
         Logf(L"[remaster] caption size=%d background=%d names=%d colors=%d", Size, Background, Names, Colors);
     }
     Refresh();
 }
 
+void helen::CityRemasterMenu::Open(bool keyboard) {
+    RECT rect{};
+    if (Tracking || !Button || !IsWindowVisible(Button) || !GetWindowRect(Button, &rect)) { return; }
+    Tracking = true;
+    if (keyboard) { Log(L"[remaster] keyboard menu activated"); }
+    if (keyboard) { PostMessageW(Button, WM_KEYDOWN, VK_DOWN, 0); }
+    const UINT selected = TrackPopupMenu(Bar, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN |
+        TPM_LEFTBUTTON, rect.right, rect.bottom, 0, Button, nullptr);
+    Tracking = false;
+    if (selected >= Original && selected < End) {
+        try { Apply(selected); }
+        catch (const std::exception& error) {
+            Logf(L"[remaster] menu change failed: %hs", error.what());
+            MessageBoxW(Window, L"N\u00e3o foi poss\u00edvel concluir o ajuste. Confira as configura\u00e7\u00f5es de legenda.",
+                        L"Helen's Remaster", MB_OK | MB_ICONERROR);
+        }
+    }
+}
+
 LRESULT CALLBACK helen::CityRemasterMenu::Dispatch(HWND window, UINT message, WPARAM w, LPARAM l,
                                                    UINT_PTR id, DWORD_PTR context) {
     auto& menu = *reinterpret_cast<CityRemasterMenu*>(context);
-    if (message == WM_MOUSEACTIVATE) { return MA_NOACTIVATE; }
-    if (message == WM_LBUTTONDOWN && !menu.Tracking) {
-        RECT rect{};
-        if (!GetWindowRect(window, &rect)) { return 0; }
-        menu.Tracking = true;
-        const UINT selected = TrackPopupMenu(menu.Bar, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN |
-            TPM_LEFTBUTTON, rect.right, rect.bottom, 0, window, nullptr);
-        menu.Tracking = false;
-        if (selected >= Original && selected < End) {
-            try { menu.Apply(selected); }
-            catch (const std::exception& error) { Logf(L"[remaster] menu change failed: %hs", error.what()); }
-        }
-        return 0;
-    }
     if (message == WM_NCDESTROY) {
         RemoveWindowSubclass(window, Dispatch, id);
-        menu.Button = nullptr;
+        if (window == menu.Button) { menu.Button = nullptr; }
+        if (window == menu.Window) { menu.Window = nullptr; }
         if (menu.Timer) { KillTimer(nullptr, menu.Timer); menu.Timer = 0; }
+    } else if (window == menu.Window) {
+        if (message == WM_SYSCOMMAND && (w & 0xfff0) == SC_KEYMENU && !l && !menu.MenuKeyDown && !menu.Tracking && IsWindowVisible(menu.Button)) {
+            menu.Open(true);
+            return 0;
+        }
+    } else if (message == WM_MOUSEACTIVATE) {
+        return MA_NOACTIVATE;
+    } else if (message == WM_LBUTTONDOWN || message == BM_CLICK) {
+        menu.Open(message == BM_CLICK);
+        return 0;
     }
     return DefSubclassProc(window, message, w, l);
 }

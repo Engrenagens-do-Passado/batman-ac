@@ -5,6 +5,7 @@
 
 namespace helen {
     class OriginsCaptions;
+    class CommandDispatcher;
 
     /** @brief Windowed City menu owned by the active live subtitle pack and the game's UI thread. */
     class CityRemasterMenu final {
@@ -12,6 +13,8 @@ namespace helen {
         inline static CityRemasterMenu* Current{};
         /** @brief Native session to repaint after changes, including a line already visible. */
         OriginsCaptions& Captions;
+        /** @brief Save only the verified City caption settings through the host's existing JSON transactions. */
+        CommandDispatcher& Settings;
         /** @brief Verified CPU mode provider. It never controls the game's PhysX quality level. */
         CityPhysX Physics;
         /** @brief Last reported state, used to avoid redrawing the bar on every timer tick. */
@@ -24,6 +27,10 @@ namespace helen {
         HWND Button{};
         /** @brief Keep the popup owner stable for the duration of native menu tracking. */
         bool Tracking{};
+        /** @brief Prevent a held menu key from reopening a dismissed popup. */
+        bool MenuKeyDown{};
+        /** @brief Refresh window bounds and performance mode independently of keyboard input. */
+        ULONGLONG NextRefresh{};
         /** @brief Popup holding only the two supported algorithms. */
         HMENU Modes{};
         /** @brief Caption options in the same units as the verified live profile. */
@@ -40,7 +47,7 @@ namespace helen {
         bool Colors;
     public:
         /** @brief Borrow a validated live caption owner, without creating windows during DLL initialization. */
-        CityRemasterMenu(OriginsCaptions& captions, int size, int background, bool names, bool colors);
+        CityRemasterMenu(OriginsCaptions& captions, CommandDispatcher& settings, int size, int background, bool names, bool colors);
         /** @brief Unregister callbacks before the caption session ends. */
         ~CityRemasterMenu();
         /** @brief Ownership of window resources cannot be copied. */
@@ -65,5 +72,7 @@ namespace helen {
         void Place();
         /** @brief Update one preference per command, rejecting unavailable mode changes. */
         void Apply(unsigned command);
+        /** @brief Use the same native menu for title-button activation and standard window menu navigation. */
+        void Open(bool keyboard);
     };
 }
