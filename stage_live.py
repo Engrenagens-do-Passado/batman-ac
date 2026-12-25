@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 
+from city_physx import PhysXOption
 from stage_preview import BUILD, DIGEST, resolve, write
 
 ## @brief Kept separate from the preview so a fixed sample cannot cover live dialogue.
@@ -42,12 +43,14 @@ def bind(build: Path, channel: int) -> dict:
     }
 
 
-def stage(binary: Path, database: Path, profile: Path, destination: Path) -> None:
+def stage(binary: Path, database: Path, profile: Path, destination: Path,
+          physx: PhysXOption | None = None, *, remaster: bool = False) -> None:
     """@brief Validate the exact executable, original HUD and translation before publishing the pack."""
     if binary.name != "BatmanAC.exe" or hashlib.sha256(binary.read_bytes()).hexdigest() != DIGEST:
         raise ValueError("Expected BatmanAC.exe from Steam 3718300")
     if destination.resolve().is_relative_to(binary.resolve().parents[2]):
         raise ValueError("Stage outside the game installation")
+    extras = physx.prepare(binary) if physx is not None else {}
     plan = resolve(profile, live=True)
     settings = dict(plan["settings"])
     if not settings["city.names"]:
@@ -61,6 +64,8 @@ def stage(binary: Path, database: Path, profile: Path, destination: Path) -> Non
             if not db.execute("SELECT 1 FROM localized_cue WHERE locale=? AND event_id LIKE 'dialogue:%' "
                               "AND start_ms IS NOT NULL AND end_ms IS NULL LIMIT 1", [locale]).fetchone():
                 raise ValueError("Missing HUD dialogue in " + locale)
+    if remaster or extras:
+        settings["city.remaster"] = 1
     destination.mkdir()
     write(destination / "plan.json", plan)
     home = destination / "helengamehook"
@@ -82,6 +87,11 @@ def stage(binary: Path, database: Path, profile: Path, destination: Path) -> Non
     })
     write(build / "hooks.json", {"hooks": [bind(build, 1), bind(build, 2)], "runtimeSlots": [], "stateObservers": []})
     shutil.copyfile(database, build / "captions.db")
+    for name, data in extras.items():
+        target = destination / name
+        target.parent.mkdir(exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
 
 
 if __name__ == "__main__":
@@ -90,5 +100,12 @@ if __name__ == "__main__":
     parser.add_argument("database", type=Path)
     parser.add_argument("profile", type=Path)
     parser.add_argument("destination", type=Path)
+    parser.add_argument("--remaster", action="store_true", help="Enable the in-game window menu for this session")
+    parser.add_argument("--unhobblex", type=Path, metavar="WINDOWS_ZIP",
+                        help="Use the official Windows 0.0.2 ZIP for local staging only")
+    parser.add_argument("--physx", choices=("off", "exact"), help="Start in original or parallel mode")
     options = parser.parse_args()
-    stage(options.binary, options.database, options.profile, options.destination)
+    if bool(options.unhobblex) != bool(options.physx):
+        parser.error("Supply --unhobblex and --physx together")
+    extra = PhysXOption(options.unhobblex, options.physx) if options.unhobblex else None
+    stage(options.binary, options.database, options.profile, options.destination, extra, remaster=options.remaster)

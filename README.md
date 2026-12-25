@@ -30,6 +30,37 @@ Na abertura da campanha, o canal 2 exibiu o nome Mulher-Gato em rosa e a traduç
 
 As falas anteriores no vídeo continuaram em inglês. O catálogo usado no teste inclui apenas os filmes de Movies. O comando de importação C# com --accessible --stereo cria um catálogo separado com 20 vídeos extras, entre eles MoviesStereo/0_CW_Intro.usm, com nove intervalos em inglês e PT-BR sem nomes. Consulte C:\dev\helenhook\tools\HelenCaptions\importers\Arkham\README.md para reproduzir a comparação. Ligar o relógio do vídeo ao painel continua pendente.
 
+## Helen's Remaster no City
+
+A versão para Proton usa o HelenHook da cópia isolada em modo janela. Clique em **Helen's Remaster** na faixa do título. A entrada acompanha a janela durante o menu e a pausa. As escolhas valem para a sessão atual. O botão pertence à DLL e não requer gerenciador, atalho ou cliente Python durante o jogo. A versão atual usa mouse para abrir o menu. Ainda faltam navegação completa por controle, tela cheia e assistentes de jogo.
+
+- **Legendas e acessibilidade** permite mostrar o nome, usar cores por falante e ajustar seis tamanhos de letra e cinco opacidades. Os tamanhos são relativos a 720p. Ocultar os nomes desativa as cores e preserva a escolha anterior.
+- **Desempenho** alterna entre o processamento original e a divisão do trabalho da CPU entre núcleos. A opção Paralelo usa o modo Exact do [UnhobbleX 0.0.2](https://github.com/villevu/UnhobbleX/releases/tag/v0.0.2). O mod não ativa os efeitos PhysX do jogo por conta própria. Selecione Normal ou Alto no perfil de teste antes de jogar. O menu exibe a confirmação da interface pública [Live v1](https://github.com/villevu/UnhobbleX/blob/v0.0.2/loader/par_live.h) do processo local. Uma ligação ausente, parada ou bloqueada deixa os modos indisponíveis. A versão atual não oferece os modos experimentais.
+
+### Preparar a cópia local
+
+Use o mesmo comando de preparação da campanha acima, com um novo diretório de destino. Acrescente `--remaster` para solicitar o menu de legendas. Para incluir PhysX, use `--unhobblex` com o caminho local do ZIP oficial para Windows e `--physx exact` ou `--physx off`. Isso também ativa o menu. A inicialização em Exact foi testada com 12 threads num processador de 16 threads lógicas.
+
+~~~powershell
+$zip = 'C:\Users\Helena\Downloads\UnhobbleX-0.0.2-windows.zip'
+python -B games\HelenBatmanCity\stage_live.py $exe $db $prof $dest --unhobblex $zip --physx exact
+~~~
+
+Defina `$prof` com o perfil de legendas e `$dest` com um destino inexistente antes da execução. O preparador lê o executável, o núcleo de física e o carregador original da mesma instalação. Confere o SHA-256 e extrai somente membros conhecidos. Guarde os avisos de licença do pacote junto da cópia. Não redistribua o diretório gerado.
+
+Use um prefixo Proton isolado e uma cópia recém-criada, com arquivos independentes em Binaries/Win32. Não substitua arquivos da Steam, nem escreva sobre links físicos ou simbólicos da instalação. Somente na cópia, coloque o conteúdo gerado ao lado do executável, exceto o plano. Inclua o par de DLLs Win32 compilado da mesma revisão do HelenHook. O carregador original verificado fica preservado com a extensão adicional .orig. A integração usa o carregador oficial e desativa as teclas padrão dele. Mantenha o banco e os avisos de licença locais.
+
+No lançamento do jogo com PhysX no Linux, use as variáveis abaixo e os argumentos `-windowed -d3d9 -language=INT`. O diretório de execução precisa pertencer ao usuário. A DLL lê o estado do próprio jogo dentro do ambiente do Proton.
+
+~~~sh
+export PXPAR_LIVE_DIR="/run/user/$(id -u)"
+export WINEDLLOVERRIDES='dinput8=n,b;physxloader=n,b'
+~~~
+
+### Conferência
+
+Rode `python -B -m unittest discover -s games/HelenBatmanCity` na raiz do HelenHook. No jogo, abra Desempenho e alterne Original e Paralelo na abertura e na pausa. Verifique no log dois pares de confirmações de modo 0 e 1 sem relançar o executável. Em Legendas, altere tamanho, fundo e nomes. Confira o desenho de uma fala de campanha e o desaparecimento do painel após a fala. O benchmark interno mede desempenho e não substitui esse teste de diálogo.
+
 ## Prévia fixa
 
 A prévia mostra uma fala do catálogo local no painel compartilhado do HelenHook. Ela é fixa e rotulada como PRÉVIA ou PREVIEW, inclusive durante a abertura. Use apenas para testar a apresentação em uma cópia separada. Não habilita, remove ou sincroniza legendas da campanha. Não distribua o banco de diálogos do jogo.
